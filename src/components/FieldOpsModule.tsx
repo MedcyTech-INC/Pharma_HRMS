@@ -52,7 +52,7 @@ export default function FieldOpsModule({ language, isLocalMode, employees, admin
 
  // Live tracking hooks removed
 
- const [selectedDate, setSelectedDate] = useState<string>('all'); // 'all' or 'YYYY-MM-DD'
+ const [selectedDate, setSelectedDate] = useState<string>(() => new Date().toISOString().split('T')[0]); // Default to today to prevent statement timeout
  const todayStr = new Date().toISOString().split('T')[0];
 
  const loadData = async () => {
@@ -66,11 +66,16 @@ export default function FieldOpsModule({ language, isLocalMode, employees, admin
    let todayCheckIns: EmployeeCheckInLocation[] = [];
 
    if (selectedDate === 'all') {
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate() - 14);
+    const cutoffStr = cutoff.toISOString().split('T')[0];
     const { data, error } = await supabase
      .from('pharma_hrms_field_visits')
      .select('*')
+     .gte('scheduled_date', cutoffStr)
      .order('scheduled_date', { ascending: false })
-     .order('scheduled_start', { ascending: true });
+     .order('scheduled_start', { ascending: true })
+     .limit(300);
     
     if (!error && data) {
      allVisits = data.map((d: any) => ({
@@ -129,8 +134,9 @@ export default function FieldOpsModule({ language, isLocalMode, employees, admin
   loadData();
  }, [selectedDate, isLocalMode]);
 
- // Realtime subscription
+ // Realtime subscription (opt-in when Supabase Realtime WebSocket is enabled)
  useEffect(() => {
+  if ((import.meta as any).env?.VITE_ENABLE_REALTIME !== 'true') return;
   const channel = supabase
    .channel('field-ops-visits-realtime')
    .on('postgres_changes', { event: '*', schema: 'public', table: 'pharma_hrms_field_visits' }, () => {

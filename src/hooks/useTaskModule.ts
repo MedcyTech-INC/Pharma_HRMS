@@ -34,8 +34,9 @@ export function useTaskModule(employees: Employee[] = []) {
     loadTasks();
   }, [loadTasks]);
 
-  // Realtime subscription for work assignments
+  // Realtime subscription for work assignments (opt-in when Supabase Realtime WebSocket is enabled)
   useEffect(() => {
+    if ((import.meta as any).env?.VITE_ENABLE_REALTIME !== 'true') return;
     const channel = supabase
       .channel('pharma-tasks-realtime')
       .on(

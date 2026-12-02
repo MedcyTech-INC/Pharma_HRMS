@@ -264,38 +264,60 @@ export const CallPhotoCaptureView: React.FC<CallPhotoCaptureViewProps> = ({
   }
  };
 
- // 4. Snap Photo and Stamp Geo-Watermark on Canvas
- const snapPhoto = () => {
-  if (!videoRef.current) return;
+ // Shared canvas helper: downscale large mobile camera/gallery photos to avoid Android Chrome OOM crashes
+ const renderWatermarkedPhoto = (
+  source: CanvasImageSource,
+  rawWidth: number,
+  rawHeight: number
+ ): string | null => {
+  const MAX_DIM = 800;
+  let w = rawWidth || 800;
+  let h = rawHeight || 600;
+  if (w > MAX_DIM || h > MAX_DIM) {
+   if (w >= h) {
+    h = Math.max(1, Math.round(h * (MAX_DIM / w)));
+    w = MAX_DIM;
+   } else {
+    w = Math.max(1, Math.round(w * (MAX_DIM / h)));
+    h = MAX_DIM;
+   }
+  }
 
-  const video = videoRef.current;
   const canvas = document.createElement('canvas');
-  canvas.width = video.videoWidth || 1280;
-  canvas.height = video.videoHeight || 720;
+  canvas.width = w;
+  canvas.height = h;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  if (!ctx) return null;
 
-  // Draw video frame
-  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+  ctx.drawImage(source, 0, 0, w, h);
 
-  // Burn-in Geo-Watermark banner at bottom
-  const bannerHeight = 80;
+  const bannerHeight = Math.max(54, Math.round(h * 0.11));
   ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-  ctx.fillRect(0, canvas.height - bannerHeight, canvas.width, bannerHeight);
+  ctx.fillRect(0, h - bannerHeight, w, bannerHeight);
 
+  const titleFontSize = Math.max(12, Math.round(w * 0.022));
+  const subFontSize = Math.max(10, Math.round(w * 0.018));
   ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 22px monospace';
+  ctx.font = `bold ${titleFontSize}px monospace`;
   const nowStr = new Date().toLocaleString();
-  ctx.fillText(`ORCA LABS PHARMA HRMS • ${activeVisit?.title || 'FIELD CALL'}`, 24, canvas.height - 48);
+  ctx.fillText(`ORCA LABS PHARMA HRMS • ${activeVisit?.title || 'FIELD CALL'}`, 14, h - Math.round(bannerHeight * 0.56));
 
   ctx.fillStyle = '#2dd4bf';
-  ctx.font = 'bold 18px monospace';
+  ctx.font = `bold ${subFontSize}px monospace`;
   const coordsStr = currentLocation
    ? `GPS: ${currentLocation.lat.toFixed(5)}, ${currentLocation.lng.toFixed(5)}`
    : 'GPS: Location Acquired';
-  ctx.fillText(`${nowStr} • ${coordsStr}`, 24, canvas.height - 20);
+  ctx.fillText(`${nowStr} • ${coordsStr}`, 14, h - Math.round(bannerHeight * 0.2));
 
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+  return canvas.toDataURL('image/jpeg', 0.72);
+ };
+
+ // 4. Snap Photo and Stamp Geo-Watermark on Canvas
+ const snapPhoto = () => {
+  if (!videoRef.current) return;
+  const video = videoRef.current;
+  const dataUrl = renderWatermarkedPhoto(video, video.videoWidth || 800, video.videoHeight || 600);
+  if (!dataUrl) return;
   setCapturedPhoto(dataUrl);
   stopCamera();
  };
@@ -308,31 +330,8 @@ export const CallPhotoCaptureView: React.FC<CallPhotoCaptureViewProps> = ({
   reader.onload = (event) => {
    const img = new Image();
    img.onload = () => {
-    const canvas = document.createElement('canvas');
-    canvas.width = img.naturalWidth || 1280;
-    canvas.height = img.naturalHeight || 720;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-
-    const bannerHeight = 80;
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-    ctx.fillRect(0, canvas.height - bannerHeight, canvas.width, bannerHeight);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 22px monospace';
-    const nowStr = new Date().toLocaleString();
-    ctx.fillText(`ORCA LABS PHARMA HRMS • ${activeVisit?.title || 'FIELD CALL'}`, 24, canvas.height - 48);
-
-    ctx.fillStyle = '#2dd4bf';
-    ctx.font = 'bold 18px monospace';
-    const coordsStr = currentLocation
-     ? `GPS: ${currentLocation.lat.toFixed(5)}, ${currentLocation.lng.toFixed(5)}`
-     : 'GPS: Location Acquired';
-    ctx.fillText(`${nowStr} • ${coordsStr}`, 24, canvas.height - 20);
-
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    const dataUrl = renderWatermarkedPhoto(img, img.naturalWidth || 800, img.naturalHeight || 600);
+    if (!dataUrl) return;
     setCapturedPhoto(dataUrl);
     stopCamera();
     setCameraError(null);

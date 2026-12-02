@@ -3,6 +3,7 @@ import { Calendar, UserCheck, AlertCircle, ArrowLeft, Users, Check, Moon, HelpCi
 import { Language, Employee, AttendanceStatus, Branch, isExemptAdmin, Holiday } from '../types';
 import { translations } from '../translations';
 import { generateMonthOptions, formatMonth } from '../lib/utils';
+import { supabase } from '../lib/supabase-client';
 import LocationPinTimeline from './LocationPinTimeline';
 
 interface AdminAttendanceProps {
@@ -38,6 +39,36 @@ export default function AdminAttendance({
   return 'all';
  });
  const [editTarget, setEditTarget] = useState<{empId: string, date: string, status: AttendanceStatus | 'blank'} | null>(null);
+ const [modalPhotos, setModalPhotos] = useState<{ checkInPhotoUrl?: string; checkOutPhotoUrl?: string }>({});
+
+ // Lazy-load photo proofs only for the selected employee & date inside the modal
+ useEffect(() => {
+  if (!editTarget) {
+   setModalPhotos({});
+   return;
+  }
+  let cancelled = false;
+  (async () => {
+   try {
+    const { data } = await supabase
+     .from('pharma_hrms_attendance')
+     .select('check_in_photo_url, check_out_photo_url')
+     .eq('employee_id', editTarget.empId)
+     .eq('date', editTarget.date)
+     .order('session_number', { ascending: false })
+     .limit(1);
+    if (!cancelled && data && data[0]) {
+     setModalPhotos({
+      checkInPhotoUrl: data[0].check_in_photo_url || undefined,
+      checkOutPhotoUrl: data[0].check_out_photo_url || undefined
+     });
+    }
+   } catch {
+    // Ignore photo fetch failure
+   }
+  })();
+  return () => { cancelled = true; };
+ }, [editTarget?.empId, editTarget?.date]);
 
  const todayStr = new Date().toISOString().split('T')[0];
 
@@ -485,34 +516,36 @@ export default function AdminAttendance({
       {(() => {
        const emp = employees.find(e => e.id === editTarget.empId);
        const log = emp?.checkInLogs.find(l => l.date === editTarget.date);
+       const inPhoto = log?.photoUrl || modalPhotos.checkInPhotoUrl;
+       const outPhoto = log?.checkOutPhotoUrl || modalPhotos.checkOutPhotoUrl;
        
-       if (!log && !emp?.attendanceRecords.find(r => r.date === editTarget.date)?.photoUrl) return null;
+       if (!log && !inPhoto && !emp?.attendanceRecords.find(r => r.date === editTarget.date)?.photoUrl) return null;
        
        const isMedicalCamp = log?.checkInLocation?.toLowerCase().includes('camp') || log?.checkInLocation?.toLowerCase().includes('health');
        const isOpenSession = log && log.checkInTime && !log.checkOutTime;
 
        return (
         <div className="mb-4">
-         <div className={`grid ${log?.photoUrl && log?.checkOutPhotoUrl ? 'grid-cols-2' : 'grid-cols-1'} gap-3`}>
+         <div className={`grid ${inPhoto && outPhoto ? 'grid-cols-2' : 'grid-cols-1'} gap-3`}>
           
           {/* PUNCH IN COLUMN */}
-          {log?.photoUrl && (
+          {(inPhoto || log?.checkInTime) && (
            <div className="bg-slate-50 p-2 rounded-xl flex flex-col items-center border border-slate-100">
             <p className="text-[9px] text-slate-400 font-bold uppercase tracking-wider mb-2 text-center flex items-center justify-center gap-1">
              <MapPin className="w-3 h-3 text-teal-600"/> Punch-In
             </p>
             
-            <img src={log.photoUrl} alt="Punch-In Proof"className="w-full aspect-square object-cover rounded-xl bg-black shadow-sm mb-2"/>
+            {inPhoto && <img src={inPhoto} alt="Punch-In Proof"className="w-full aspect-square object-cover rounded-xl bg-black shadow-sm mb-2"/>}
             
-            {log.checkInTime && <p className="text-[10px] text-slate-800 font-black font-mono text-center">{log.checkInTime}</p>}
+            {log?.checkInTime && <p className="text-[10px] text-slate-800 font-black font-mono text-center">{log.checkInTime}</p>}
             
-            {log.checkInLocation && (
+            {log?.checkInLocation && (
              <p className={`text-[9px] font-bold text-center mt-1 leading-tight ${isMedicalCamp ? 'text-indigo-600' : 'text-slate-500'}`}>
               {log.checkInLocation}
              </p>
             )}
 
-            {log.punchNote && (
+            {log?.punchNote && (
              <div className="mt-2 w-full p-1.5 bg-amber-50 rounded border border-amber-100">
               <p className="text-[9px] text-amber-800 text-center font-medium italic">
                <span className="font-bold">Note:</span> {log.punchNote}
@@ -523,17 +556,17 @@ export default function AdminAttendance({
           )}
 
           {/* PUNCH OUT COLUMN */}
-          {log?.checkOutPhotoUrl && (
+          {outPhoto && (
            <div className="bg-slate-50 p-2 rounded-xl flex flex-col items-center border border-slate-100">
             <p className="text-[9px] text-slate-400 font-bold uppercase tracking-wider mb-2 text-center flex items-center justify-center gap-1">
              <MapPin className="w-3 h-3 text-rose-400"/> Punch-Out
             </p>
             
-            <img src={log.checkOutPhotoUrl} alt="Punch-Out Proof"className="w-full aspect-square object-cover rounded-xl bg-black shadow-sm mb-2"/>
+            <img src={outPhoto} alt="Punch-Out Proof"className="w-full aspect-square object-cover rounded-xl bg-black shadow-sm mb-2"/>
             
-            {log.checkOutTime && <p className="text-[10px] text-slate-800 font-black font-mono text-center">{log.checkOutTime}</p>}
+            {log?.checkOutTime && <p className="text-[10px] text-slate-800 font-black font-mono text-center">{log.checkOutTime}</p>}
             
-            {log.checkOutLocation && (
+            {log?.checkOutLocation && (
              <p className={`text-[9px] font-bold text-center mt-1 leading-tight ${log.checkOutLocation?.toLowerCase().includes('camp') ? 'text-indigo-600' : 'text-slate-500'}`}>
               {log.checkOutLocation}
              </p>

@@ -32,7 +32,9 @@ export function useAttendance(isLocalMode: boolean, loadData: () => Promise<void
         let position: GeolocationPosition | null = null;
         try {
           position = await getPosition(false, 5000);
-        } catch {
+        } catch (gpsErr: any) {
+          // Code 1 = PERMISSION_DENIED: do not stall for another 10s retrying high-accuracy GPS
+          if (gpsErr?.code === 1) throw gpsErr;
           position = await getPosition(true, 10000);
         }
 

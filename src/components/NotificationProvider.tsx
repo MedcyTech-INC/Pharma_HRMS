@@ -85,30 +85,33 @@ export default function NotificationProvider({ currentUser }: NotificationProvid
     };
     window.addEventListener('storage', handleStorage);
 
-    // Subscribe to notifications for the current user
-    const channel = supabase
-      .channel('public:pharma_hrms_notifications')
-      .on('postgres_changes', {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'pharma_hrms_notifications'
-      }, (payload) => {
-        const notification = payload.new;
-        if (notification && isRecipient(notification.recipient_id)) {
-          playDing();
-          const id = Date.now() + Math.random();
-          setToasts(prev => [...prev, { id, ...notification }]);
-          setTimeout(() => {
-            setToasts(prev => prev.filter(t => t.id !== id));
-          }, 5000);
-        }
-      })
-      .subscribe();
+    // Subscribe to notifications only when Realtime WebSocket is explicitly enabled
+    const enableRealtime = (import.meta as any).env?.VITE_ENABLE_REALTIME === 'true';
+    const channel = enableRealtime
+      ? supabase
+          .channel('public:pharma_hrms_notifications')
+          .on('postgres_changes', {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'pharma_hrms_notifications'
+          }, (payload) => {
+            const notification = payload.new;
+            if (notification && isRecipient(notification.recipient_id)) {
+              playDing();
+              const id = Date.now() + Math.random();
+              setToasts(prev => [...prev, { id, ...notification }]);
+              setTimeout(() => {
+                setToasts(prev => prev.filter(t => t.id !== id));
+              }, 5000);
+            }
+          })
+          .subscribe()
+      : null;
 
     return () => {
       window.removeEventListener('new_notification', handleNewNotif);
       window.removeEventListener('storage', handleStorage);
-      supabase.removeChannel(channel);
+      if (channel) supabase.removeChannel(channel);
     };
   }, [currentUser]);
 

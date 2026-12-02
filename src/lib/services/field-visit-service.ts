@@ -506,11 +506,16 @@ export async function getTeamVisits(teamMemberIds: string[], date?: string): Pro
 
   if (date) {
     query = query.eq('scheduled_date', date);
+  } else {
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate() - 30);
+    query = query.gte('scheduled_date', cutoff.toISOString().split('T')[0]);
   }
 
   const { data, error } = await query
     .order('scheduled_date', { ascending: false })
-    .order('scheduled_start', { ascending: true, nullsFirst: true });
+    .order('scheduled_start', { ascending: true, nullsFirst: true })
+    .limit(300);
 
   if (error) throw error;
   return (data || []).map(mapVisit);

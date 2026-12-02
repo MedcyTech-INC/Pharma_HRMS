@@ -8,6 +8,17 @@ const API_BASE_URL = (import.meta as any).env.VITE_API_URL || '/api';
 const TOKEN_KEY = 'pharma_hrms_token';
 const REFRESH_TOKEN_KEY = 'pharma_hrms_refresh_token';
 
+// Circuit breaker: skip doomed /api requests for 5 minutes when nginx returns 502/503/504 or backend is offline
+let backendUnavailableUntil = 0;
+
+export function isBackendCircuitOpen(): boolean {
+  return Date.now() < backendUnavailableUntil;
+}
+
+export function markBackendUnavailable(cooldownMs = 5 * 60 * 1000) {
+  backendUnavailableUntil = Date.now() + cooldownMs;
+}
+
 export interface HealthResponse {
   status: string;
   app: string;
@@ -53,6 +64,11 @@ export function clearStoredTokens() {
  * and automatic refresh token renewal on 401 responses.
  */
 export async function apiFetch<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  const isHealthCheck = endpoint.includes('/health');
+  if (!isHealthCheck && isBackendCircuitOpen()) {
+    throw new Error('BACKEND_UNAVAILABLE');
+  }
+
   const url = `${API_BASE_URL}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
   
   const headers = new Headers(options.headers || {});
@@ -65,10 +81,22 @@ export async function apiFetch<T>(endpoint: string, options: RequestInit = {}): 
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  let response = await fetch(url, {
-    ...options,
-    headers,
-  });
+  const ownController = !options.signal && typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = ownController ? setTimeout(() => ownController.abort(), 8000) : null;
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...options,
+      headers,
+      signal: options.signal || ownController?.signal,
+    });
+  } catch (networkErr) {
+    markBackendUnavailable();
+    throw networkErr;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
 
   // Handle automatic token refresh on 401
   if (response.status === 401 && !endpoint.includes('/auth/login') && !endpoint.includes('/auth/refresh')) {
@@ -83,6 +111,9 @@ export async function apiFetch<T>(endpoint: string, options: RequestInit = {}): 
   }
 
   if (!response.ok) {
+    if (response.status === 502 || response.status === 503 || response.status === 504) {
+      markBackendUnavailable();
+    }
     let errorDetail = `HTTP ${response.status}: ${response.statusText}`;
     try {
       const errJson = await response.json();
@@ -95,6 +126,8 @@ export async function apiFetch<T>(endpoint: string, options: RequestInit = {}): 
     throw new Error(errorDetail);
   }
 
+  // Reset circuit breaker on healthy response
+  backendUnavailableUntil = 0;
   return response.json() as Promise<T>;
 }
 

@@ -107,9 +107,21 @@ export function useMessaging(channelId: string | null, userId: string | null) {
     }
   }, [messages, channelId, userId, messageReads]);
 
-  // Listen for new/updated messages via Supabase Realtime (Postgres Changes)
+  // Listen for new/updated messages via Supabase Realtime when enabled, otherwise poll cleanly every 5s
   useEffect(() => {
     if (!channelId) return;
+
+    if ((import.meta as any).env?.VITE_ENABLE_REALTIME !== 'true') {
+      const intervalId = setInterval(async () => {
+        const { data: msgData } = await supabase
+          .from('pharma_hrms_chat_messages')
+          .select('*')
+          .eq('channel_id', channelId)
+          .order('created_at', { ascending: true });
+        if (msgData) setMessages(msgData);
+      }, 5000);
+      return () => clearInterval(intervalId);
+    }
 
     const channel = supabase.channel(`chat_${channelId}`)
       .on(
@@ -207,12 +219,14 @@ export function useMessaging(channelId: string | null, userId: string | null) {
       // Replace optimistic message with real database row
       setMessages((prev) => prev.map((m) => m.id === optimisticId ? data : m));
       
-      // Also broadcast via realtime as fallback if postgres_changes is disabled on the table
-      supabase.channel(`chat_${channelId}`).send({
-        type: 'broadcast',
-        event: 'new_message',
-        payload: data
-      });
+      // Also broadcast via realtime when enabled
+      if ((import.meta as any).env?.VITE_ENABLE_REALTIME === 'true') {
+        supabase.channel(`chat_${channelId}`).send({
+          type: 'broadcast',
+          event: 'new_message',
+          payload: data
+        });
+      }
     }
   }, [channelId, userId]);
 
@@ -248,18 +262,20 @@ export function useMessaging(channelId: string | null, userId: string | null) {
       // Revert optimistic update
       setMessages((prev) => prev.map((m) => m.id === messageId ? { ...m, deleted_for_everyone: false } : m));
     } else if (data) {
-      // Broadcast update via realtime as fallback
-      supabase.channel(`chat_${channelId}`).send({
-        type: 'broadcast',
-        event: 'update_message',
-        payload: data
-      });
+      // Broadcast update via realtime when enabled
+      if ((import.meta as any).env?.VITE_ENABLE_REALTIME === 'true') {
+        supabase.channel(`chat_${channelId}`).send({
+          type: 'broadcast',
+          event: 'update_message',
+          payload: data
+        });
+      }
     }
   }, [channelId]);
 
   // Fallback broadcast listener in case postgres_changes is disabled
   useEffect(() => {
-    if (!channelId) return;
+    if (!channelId || (import.meta as any).env?.VITE_ENABLE_REALTIME !== 'true') return;
     
     const channel = supabase.channel(`chat_${channelId}`);
     channel.on('broadcast', { event: 'new_message' }, ({ payload }) => {

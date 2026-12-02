@@ -16,6 +16,9 @@ export async function fetchAllEmployeesData(): Promise<Employee[]> {
   if (!emps || emps.length === 0) return [];
 
   const currentMonth = new Date().toISOString().substring(0, 7);
+  const cutoffDate = new Date();
+  cutoffDate.setDate(cutoffDate.getDate() - 35);
+  const cutoffDateStr = cutoffDate.toISOString().split('T')[0];
 
   // Boundary filter: strictly reject any legacy Medcy/Vizag IVF hospital IDs or excluded personnel
   const pharmaEmps = emps.filter(e => {
@@ -27,7 +30,8 @@ export async function fetchAllEmployeesData(): Promise<Employee[]> {
     return true;
   });
 
-  // Parallelize secondary queries to eliminate sequential round-trip delays (from ~4-5s down to <500ms)
+  // Parallelize secondary queries and omit heavy base64 photo blobs to prevent 48MB+ mobile OOM crashes
+  // Always order descending by date so today's attendance rows are never truncated by PostgREST 1000-row cap
   const [
     attRes,
     leavesRes,
@@ -37,12 +41,23 @@ export async function fetchAllEmployeesData(): Promise<Employee[]> {
     pinsRes,
     quotaRes
   ] = await Promise.all([
-    supabase.from('pharma_hrms_attendance').select('*'),
+    supabase
+      .from('pharma_hrms_attendance')
+      .select('id, employee_id, date, status, check_in_time, check_out_time, check_in_location, check_in_lat_lng, punch_type, punch_note, session_number')
+      .gte('date', cutoffDateStr)
+      .order('date', { ascending: false })
+      .order('session_number', { ascending: true })
+      .limit(1000),
     supabase.from('pharma_hrms_leave_requests').select('*'),
     supabase.from('pharma_hrms_leave_balances').select('*'),
     supabase.from('pharma_hrms_payroll').select('*'),
     supabase.from('pharma_hrms_advance_requests').select('*'),
-    supabase.from('pharma_hrms_location_pins').select('*'),
+    supabase
+      .from('pharma_hrms_location_pins')
+      .select('id, employee_id, date, pinned_at, label, latitude, longitude, location_name, pin_type')
+      .gte('date', cutoffDateStr)
+      .order('date', { ascending: false })
+      .limit(500),
     supabase.from('pharma_hrms_monthly_leave_quota').select('*')
   ]);
 
@@ -63,12 +78,12 @@ export async function fetchAllEmployeesData(): Promise<Employee[]> {
   if (quotaError && quotaError.code !== 'PGRST205') console.warn('Monthly quotas sync notice:', quotaError.message);
 
   const quotaList = quotas || [];
-  const attendanceList = att || [];
+  const attendanceList: any[] = att || [];
   const leavesList = leaves || [];
   const balancesList = balances || [];
   const payrollList = payroll || [];
   const advancesList = advances || [];
-  const pinsList = pins || [];
+  const pinsList: any[] = pins || [];
 
   const mappedEmployees: Employee[] = pharmaEmps.map(emp => {
     // Map leave balances
@@ -159,10 +174,9 @@ export async function fetchAllEmployeesData(): Promise<Employee[]> {
         pinType: (p.pin_type || 'other') as PinType
       }));
 
-    // Determine check-in status for today
+    // Determine check-in status for today (check ANY open session for today)
     const todayStr = new Date().toISOString().split('T')[0];
-    const todayRecord = empAtt.find(a => a.date === todayStr);
-    const isCheckedIn = !!(todayRecord && todayRecord.check_in_time && !todayRecord.check_out_time);
+    const isCheckedIn = empAtt.some(a => a.date === todayStr && a.check_in_time && !a.check_out_time);
 
     // Map payslips
     const empPayslips: Payslip[] = payrollList

@@ -14,29 +14,31 @@ export function useEmployees() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const stripHeavyPayloads = (emps: Employee[]): Employee[] => {
+    return emps.map(emp => ({
+      ...emp,
+      attendanceRecords: (emp.attendanceRecords || []).slice(-10).map(a => ({
+        date: a.date,
+        status: a.status,
+        note: a.note
+      })),
+      checkInLogs: (emp.checkInLogs || []).slice(-10).map(c => ({
+        ...c,
+        photoUrl: undefined,
+        checkOutPhotoUrl: undefined
+      })),
+      locationPins: (emp.locationPins || []).slice(-10).map(p => ({
+        ...p,
+        photoUrl: undefined
+      })),
+      payslips: (emp.payslips || []).slice(-3)
+    }));
+  };
+
   const saveLocalData = (emps: Employee[]) => {
     try {
       // Strip heavy photo payloads and historical archives before caching to prevent QuotaExceededError (5MB limit)
-      const lightweightEmps = emps.map(emp => ({
-        ...emp,
-        attendanceRecords: (emp.attendanceRecords || []).slice(-5).map(a => ({
-          date: a.date,
-          status: a.status,
-          note: a.note
-        })),
-        checkInLogs: (emp.checkInLogs || []).slice(-5).map(c => ({
-          ...c,
-          photoUrl: undefined,
-          checkOutPhotoUrl: undefined
-        })),
-        locationPins: (emp.locationPins || []).slice(-5).map(p => ({
-          ...p,
-          photoUrl: undefined
-        })),
-        payslips: (emp.payslips || []).slice(-3)
-      }));
-
-      localStorage.setItem('pharma_hrms_local_employees', JSON.stringify(lightweightEmps));
+      localStorage.setItem('pharma_hrms_local_employees', JSON.stringify(stripHeavyPayloads(emps)));
     } catch (storageErr) {
       console.warn('Could not cache employees to localStorage:', storageErr);
       try {
@@ -64,9 +66,11 @@ export function useEmployees() {
       setEmployees(emps);
       try {
         if (typeof window !== 'undefined') {
-          sessionStorage.setItem('pharma_hrms_cached_employees', JSON.stringify(emps));
+          sessionStorage.setItem('pharma_hrms_cached_employees', JSON.stringify(stripHeavyPayloads(emps)));
         }
-      } catch { }
+      } catch {
+        try { sessionStorage.removeItem('pharma_hrms_cached_employees'); } catch { }
+      }
     } catch (err: any) {
       console.error('Error fetching Supabase employee data:', err);
       const errDetails = err?.message || err?.details || 'Database connection offline.';

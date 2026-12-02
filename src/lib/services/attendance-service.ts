@@ -34,14 +34,18 @@ export async function clockInEmployee(
   const todayStr = new Date().toISOString().split('T')[0];
   const timeStr = new Date().toTimeString().split(' ')[0]; // HH:MM:SS
 
-  // Find max session number for today
+  // Check existing sessions for today (prevent duplicate open sessions on double-tap/retries)
   const { data: existingSessions, error: sessionErr } = await supabase
     .from('pharma_hrms_attendance')
-    .select('session_number')
+    .select('id, session_number, check_out_time')
     .eq('employee_id', empId)
     .eq('date', todayStr);
 
   if (sessionErr) throw sessionErr;
+
+  if (existingSessions && existingSessions.some((s: any) => s.check_out_time === null)) {
+    return;
+  }
 
   let nextSessionNumber = 1;
   if (existingSessions && existingSessions.length > 0) {
@@ -62,9 +66,16 @@ export async function clockInEmployee(
   };
   if (photoUrl) payload.check_in_photo_url = photoUrl;
 
-  const { error } = await supabase
+  let { error } = await supabase
     .from('pharma_hrms_attendance')
     .insert([payload]);
+
+  // Retry once after brief pause on transient mobile network drop
+  if (error && /fetch|network/i.test(error.message || '')) {
+    await new Promise(r => setTimeout(r, 700));
+    const retryRes = await supabase.from('pharma_hrms_attendance').insert([payload]);
+    error = retryRes.error;
+  }
 
   if (error && (error.code === '42703' || error.code === 'PGRST204') && photoUrl) {
     console.warn("check_in_photo_url column missing, falling back to without photo");
@@ -72,6 +83,9 @@ export async function clockInEmployee(
     const retry = await supabase.from('pharma_hrms_attendance').insert([payload]);
     if (retry.error) throw retry.error;
   } else if (error) {
+    if (/fetch|network/i.test(error.message || '')) {
+      throw new Error('Network connection dropped while saving attendance. Please check mobile data/Wi-Fi and retry.');
+    }
     throw error;
   }
 }

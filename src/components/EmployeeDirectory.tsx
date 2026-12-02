@@ -1,7 +1,8 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Plus, Edit3, Trash2, ArrowLeft, Calendar, Moon, User, Mail, IndianRupee, CalendarDays, Eye, EyeOff, Power, FileText, Printer, X, Building2 } from 'lucide-react';
 import { Language, Employee, LeaveType, Branch, HierarchyLevel, isExemptAdmin } from '../types';
 import { translations } from '../translations';
+import { supabase } from '../lib/supabase-client';
 import AttendanceModule from './AttendanceModule';
 import LeaveModule from './LeaveModule';
 import ExperienceLetter from './ExperienceLetter';
@@ -41,6 +42,31 @@ export default function EmployeeDirectory({
  const [inspectingEmpId, setInspectingEmpId] = useState<string | null>(null);
  const [inspectSubTab, setInspectSubTab] = useState<'attendance' | 'leave' | 'docs'>('attendance');
  const [viewingPhotoUrl, setViewingPhotoUrl] = useState<string | null>(null);
+ const [todayPhotosMap, setTodayPhotosMap] = useState<Record<string, { inPhoto?: string; outPhoto?: string }>>({});
+
+ useEffect(() => {
+  let cancelled = false;
+  const todayStr = new Date().toISOString().split('T')[0];
+  (async () => {
+   try {
+    const { data } = await supabase
+     .from('pharma_hrms_attendance')
+     .select('employee_id, check_in_photo_url, check_out_photo_url')
+     .eq('date', todayStr);
+    if (!cancelled && data) {
+     const map: Record<string, { inPhoto?: string; outPhoto?: string }> = {};
+     for (const row of data) {
+      map[row.employee_id] = {
+       inPhoto: row.check_in_photo_url || map[row.employee_id]?.inPhoto,
+       outPhoto: row.check_out_photo_url || map[row.employee_id]?.outPhoto,
+      };
+     }
+     setTodayPhotosMap(map);
+    }
+   } catch { }
+  })();
+  return () => { cancelled = true; };
+ }, []);
 
  const letterRef = useRef<HTMLDivElement>(null);
 
@@ -634,18 +660,20 @@ export default function EmployeeDirectory({
           {(() => {
            const todayStr = new Date().toISOString().split('T')[0];
            const todayLog = emp.checkInLogs.find(log => log.date === todayStr);
+           const inPhoto = todayLog?.photoUrl || todayPhotosMap[emp.id]?.inPhoto;
+           const outPhoto = todayLog?.checkOutPhotoUrl || todayPhotosMap[emp.id]?.outPhoto;
            
            if (!todayLog) return <span className="text-slate-300">-</span>;
 
            return (
             <div className="flex flex-col gap-3">
-             {todayLog.photoUrl || todayLog.checkInLocation ? (
+             {inPhoto || todayLog.checkInLocation ? (
               <div className="flex items-start gap-2">
-               {todayLog.photoUrl && (
+               {inPhoto && (
                 <img 
-                 src={todayLog.photoUrl} 
+                 src={inPhoto} 
                  title="Check-in Photo"
-                 onClick={(e) => { e.stopPropagation(); setViewingPhotoUrl(todayLog.photoUrl!); }}
+                 onClick={(e) => { e.stopPropagation(); setViewingPhotoUrl(inPhoto); }}
                  className="w-8 h-8 object-cover rounded border border-slate-200 cursor-pointer hover:ring-2 hover:ring-teal-500 transition-all shrink-0 mt-0.5"
                 />
                )}
@@ -660,13 +688,13 @@ export default function EmployeeDirectory({
               </div>
              ) : null}
 
-             {todayLog.checkOutPhotoUrl || todayLog.checkOutLocation ? (
+             {outPhoto || todayLog.checkOutLocation ? (
               <div className="flex items-start gap-2">
-               {todayLog.checkOutPhotoUrl && (
+               {outPhoto && (
                 <img 
-                 src={todayLog.checkOutPhotoUrl} 
+                 src={outPhoto} 
                  title="Check-out Photo"
-                 onClick={(e) => { e.stopPropagation(); setViewingPhotoUrl(todayLog.checkOutPhotoUrl!); }}
+                 onClick={(e) => { e.stopPropagation(); setViewingPhotoUrl(outPhoto); }}
                  className="w-8 h-8 object-cover rounded border border-slate-200 cursor-pointer hover:ring-2 hover:ring-rose-400 transition-all shrink-0 mt-0.5"
                 />
                )}
@@ -681,7 +709,7 @@ export default function EmployeeDirectory({
               </div>
              ) : null}
 
-             {!todayLog.checkInLocation && !todayLog.checkOutLocation && !todayLog.photoUrl && <span className="text-slate-300">-</span>}
+             {!todayLog.checkInLocation && !todayLog.checkOutLocation && !inPhoto && <span className="text-slate-300">-</span>}
             </div>
            );
           })()}
